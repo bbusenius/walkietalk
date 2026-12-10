@@ -243,5 +243,9 @@ walkietalk config-check
 Compare `crates/walkietalk/templates/config.toml` with your config after an
 upgrade; `config-check` reports unknown or invalid settings.
 
-To remove: `cargo uninstall walkietalk`. Your settings, models, voices, and
-CLI logins stay; delete them separately if you want them gone.
+If you use the `grok` speech backends or `grok-realtime` and are upgrading from
+a version that used the Grok CLI's login for them, run `walkietalk login` once.
+
+To remove: `cargo uninstall walkietalk`. Your settings, Grok plan sign-in,
+models, voices, and CLI logins stay; delete them separately if you want them
+gone.

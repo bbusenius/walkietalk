@@ -1,4 +1,4 @@
-//! xAI speech-to-text, with a saved Grok login or a billed API key.
+//! xAI speech-to-text, with the Grok plan sign-in or a billed API key.
 
 use std::time::Duration;
 
@@ -99,19 +99,20 @@ impl GrokStt {
         let wav = audio.to_wav_bytes();
         let token = self.auth.token(&self.client).await?;
         let (mut status, mut body) = self.post(&wav, &token).await?;
-        if status == StatusCode::UNAUTHORIZED
-            && let Some(token) = self.auth.retry_token(&self.client).await
+        if self
+            .auth
+            .refused(status.as_u16(), crate::xai::says_incorrect_key(&body))
+            && let Some(token) = self.auth.retry_token(&self.client, &token).await
         {
             (status, body) = self.post(&wav, &token?).await?;
         }
         match status {
             s if s.is_success() => {}
-            s @ (StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) => {
-                bail!(
-                    "Grok speech-to-text refused access (HTTP {}); {}",
-                    s.as_u16(),
-                    self.auth.remedy()
-                )
+            s if self
+                .auth
+                .refused(s.as_u16(), crate::xai::says_incorrect_key(&body)) =>
+            {
+                return Err(self.auth.refusal("Grok speech-to-text", s.as_u16()));
             }
             s => bail!(
                 "Grok speech-to-text failed (HTTP {}); details withheld",
@@ -255,5 +256,86 @@ mod tests {
             err.contains("401") && !err.contains("secret diagnostics"),
             "{err}"
         );
+    }
+
+    /// An STT endpoint that accepts only `Bearer good` and refuses other
+    /// tokens the way xAI does, plus a token endpoint issuing `refreshed`.
+    /// Returns the base URL, the token URL, and the request counts.
+    async fn plan_servers(refreshed: &'static str) -> (String, String, Arc<Mutex<[usize; 2]>>) {
+        let counts = Arc::new(Mutex::new([0, 0]));
+        let (stt, refresh) = (counts.clone(), counts.clone());
+        let app = Router::new()
+            .route(
+                "/v1/stt",
+                post(move |headers: HeaderMap| {
+                    let stt = stt.clone();
+                    async move {
+                        stt.lock().unwrap()[0] += 1;
+                        if headers["authorization"] == "Bearer good" {
+                            (axum::http::StatusCode::OK, r#"{"text":"hello"}"#)
+                        } else {
+                            (
+                                axum::http::StatusCode::BAD_REQUEST,
+                                r#"{"error":"Incorrect API key provided"}"#,
+                            )
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/token",
+                post(move || {
+                    let refresh = refresh.clone();
+                    async move {
+                        refresh.lock().unwrap()[1] += 1;
+                        format!(r#"{{"access_token":"{refreshed}","expires_in":3600}}"#)
+                    }
+                }),
+            );
+        let base = serve(app).await;
+        let token = format!("{base}/token");
+        (base, token, counts)
+    }
+
+    #[tokio::test]
+    async fn plan_token_refused_with_incorrect_key_is_refreshed_and_retried_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (base, token_url, counts) = plan_servers("good").await;
+        let auth = Auth::Login(crate::plan_login::PlanLogin::saved_for_tests(
+            dir.path(),
+            "revoked",
+            &token_url,
+        ));
+        let stt = GrokStt::with_base(auth, base, Duration::from_secs(5), 1000, vec![]);
+        assert_eq!(stt.transcribe(&clip()).await.unwrap(), "hello");
+        assert_eq!(*counts.lock().unwrap(), [2, 1]);
+    }
+
+    #[tokio::test]
+    async fn plan_token_refused_again_needs_a_new_sign_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let (base, token_url, counts) = plan_servers("still-refused").await;
+        let auth = Auth::Login(crate::plan_login::PlanLogin::saved_for_tests(
+            dir.path(),
+            "revoked",
+            &token_url,
+        ));
+        let stt = GrokStt::with_base(auth, base, Duration::from_secs(5), 1000, vec![]);
+        let err = stt.transcribe(&clip()).await.unwrap_err();
+        assert!(crate::realtime::is_auth_error(&err), "{err}");
+        assert!(err.to_string().contains("walkietalk login"), "{err}");
+        assert_eq!(*counts.lock().unwrap(), [2, 1]);
+    }
+
+    #[tokio::test]
+    async fn incorrect_key_400_with_an_api_key_keeps_its_message() {
+        let (base, _, counts) = plan_servers("unused").await;
+        let stt = GrokStt::with_base(key_auth(), base, Duration::from_secs(5), 1000, vec![]);
+        let err = stt.transcribe(&clip()).await.unwrap_err().to_string();
+        assert_eq!(
+            err,
+            "Grok speech-to-text failed (HTTP 400); details withheld"
+        );
+        assert_eq!(*counts.lock().unwrap(), [1, 0]);
     }
 }

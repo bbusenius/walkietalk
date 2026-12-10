@@ -3740,6 +3740,7 @@ dependencies = [
  "cpal",
  "crossterm",
  "futures-util",
+ "getrandom 0.4.3",
  "hound",
  "jiff",
  "libc",

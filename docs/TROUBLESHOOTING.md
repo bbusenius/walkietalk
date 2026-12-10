@@ -2,7 +2,8 @@
 
 Start with `walkietalk --version`, `walkietalk config-check`, and
 `walkietalk check`. When asking for help, include the error and the selected
-backends; never post credentials, CLI login files, or an unredacted config.
+backends; never post credentials, CLI login files, `xai-token.json`, or an
+unredacted config.
 
 ## Installing and settings
 
@@ -37,7 +38,10 @@ alone; neither opens the radio. For `grok-realtime` and `grok-realtime-api`, use
 | Symptom | Action |
 | --- | --- |
 | CLI not found | Install the official CLI; set `[agent.<name>] executable` to its name or absolute path, without arguments. |
-| CLI login refused | Log in as the same user: `codex login`, `grok login`, or `claude auth login`. No API key is used instead. |
+| CLI login refused | Log in as the same user: `codex login`, `grok login` (the `grok` text agent), or `claude auth login`. No API key is used instead. |
+| "no Grok plan sign-in; run `walkietalk login`" | The `grok` speech backends and `grok-realtime` use walkietalk's own sign-in, not the Grok CLI's. Run `walkietalk login` once as the same user; `walkietalk login --status` shows what is saved. |
+| `Voice connection failed: realtime connection refused (HTTP 400)` repeating, or `Grok voice failed (HTTP 400)`, with plan backends | xAI refused the token ("Incorrect API key"). Versions without `walkietalk login` sent a token from the Grok CLI's login file, which can hold a login for another service. Upgrade and run `walkietalk login`. |
+| "... refused the Grok plan sign-in" or "the Grok plan sign-in was refused" | The token was refused even after a refresh, or the refresh was refused. Run `walkietalk login` again. |
 | Grok profile check failed | `grok inspect`: API-key login must be disabled; hooks, MCP servers, plugins, LSP servers, and custom providers must be off. |
 | Claude CLI lacks isolation options | Update Claude Code. |
 | API key missing or refused | Set the named variable in `credentials.toml` for the explicitly selected `*-api` backend. |

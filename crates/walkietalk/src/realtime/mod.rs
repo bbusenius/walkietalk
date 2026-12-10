@@ -68,7 +68,7 @@ impl Reply {
 pub struct Settings {
     pub rt: RealtimeConfig,
     pub auth: Auth,
-    /// For refreshing a saved login.
+    /// For refreshing the plan sign-in.
     pub http: reqwest::Client,
     pub web_search: bool,
     /// Most transmissions one reply may use.
@@ -81,7 +81,9 @@ impl Settings {
     pub fn from_config(config: &Config, creds: &Credentials) -> anyhow::Result<Settings> {
         let auth = crate::backends::realtime_auth(config, creds);
         auth.check().context(match auth {
-            Auth::Login(_) => "grok-realtime needs the saved Grok login; an API key is never used",
+            Auth::Login(_) => {
+                "grok-realtime needs the Grok plan sign-in from `walkietalk login`; an API key is never used"
+            }
             Auth::Key { .. } => {
                 "grok-realtime-api needs a billed xAI API key; a Grok login is never used"
             }
@@ -130,7 +132,7 @@ impl Settings {
         session
     }
 
-    /// Connect with a current token. A refused saved login is refreshed and
+    /// Connect with a current token. A refused plan sign-in is refreshed and
     /// tried once more; a refused key is not retried.
     async fn connect(&self) -> anyhow::Result<Client> {
         self.connect_to(None).await
@@ -140,18 +142,33 @@ impl Settings {
     async fn connect_to(&self, resume: Option<&str>) -> anyhow::Result<Client> {
         let key = self.auth.token(&self.http).await?;
         let result = match self.open(&key, resume).await {
-            Err(err) if is_auth_error(&err) => match self.auth.retry_token(&self.http).await {
+            Err(err) if self.refused(&err) => match self.auth.retry_token(&self.http, &key).await {
                 Some(key) => self.open(&key?, resume).await,
                 None => Err(err),
             },
             other => other,
         };
-        result.map_err(|err| match err.downcast_ref::<client::AuthError>() {
-            Some(refused) => {
-                client::AuthError(format!("{}; {}", refused.0, self.auth.remedy())).into()
-            }
-            None => err,
+        result.map_err(|err| {
+            let detail = match err.downcast_ref::<client::AuthError>() {
+                Some(refused) => refused.0.clone(),
+                None => match err.downcast_ref::<client::Refused>() {
+                    Some(r) if self.refused(&err) => {
+                        format!("realtime authentication failed (HTTP {})", r.status)
+                    }
+                    _ => return err,
+                },
+            };
+            client::AuthError(format!("{detail}; {}", self.auth.remedy())).into()
         })
+    }
+
+    /// Whether a connection error means the credential was refused. xAI
+    /// refuses an unusable plan token with HTTP 400 "Incorrect API key".
+    fn refused(&self, err: &anyhow::Error) -> bool {
+        is_auth_error(err)
+            || err
+                .downcast_ref::<client::Refused>()
+                .is_some_and(|r| self.auth.refused(r.status, r.incorrect_key))
     }
 
     async fn open(&self, key: &Secret, resume: Option<&str>) -> anyhow::Result<Client> {
@@ -679,11 +696,12 @@ pub fn is_ptt_fault(err: &anyhow::Error) -> bool {
     err.downcast_ref::<TxError>().is_some_and(TxError::is_fatal)
 }
 
-/// Whether an error means the key or saved login was refused.
+/// Whether an error means the key or plan sign-in was refused.
 pub fn is_auth_error(err: &anyhow::Error) -> bool {
     err.chain().any(|e| {
         e.downcast_ref::<client::AuthError>().is_some()
-            || e.downcast_ref::<crate::grok_login::Rejected>().is_some()
+            || e.downcast_ref::<crate::plan_login::SignInNeeded>()
+                .is_some()
     })
 }
 
@@ -1073,8 +1091,12 @@ pub mod tests {
         assert_eq!(heard.said(), "one two three four five six");
     }
 
-    /// Accepts the handshake only with `Bearer good`, counting attempts.
-    async fn guarded_server() -> (String, Arc<Mutex<usize>>) {
+    /// Accepts the handshake only with `Bearer good`, counting attempts and
+    /// refusing others with `status` and `body`.
+    async fn guarded_server(
+        status: axum::http::StatusCode,
+        body: Option<&'static str>,
+    ) -> (String, Arc<Mutex<usize>>) {
         use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}/v1/realtime", listener.local_addr().unwrap());
@@ -1089,8 +1111,8 @@ pub mod tests {
                     if req.headers()["authorization"] == "Bearer good" {
                         return Ok(resp);
                     }
-                    let mut refused = ErrorResponse::new(None);
-                    *refused.status_mut() = axum::http::StatusCode::UNAUTHORIZED;
+                    let mut refused = ErrorResponse::new(body.map(String::from));
+                    *refused.status_mut() = status;
                     Err(refused)
                 };
                 if let Ok(mut ws) = tokio_tungstenite::accept_hdr_async(stream, check).await {
@@ -1101,12 +1123,13 @@ pub mod tests {
         (url, attempts)
     }
 
-    async fn token_server(attempts: Arc<Mutex<usize>>) -> String {
+    /// A token endpoint that always issues `token`, counting refreshes.
+    async fn token_server(attempts: Arc<Mutex<usize>>, token: &'static str) -> String {
         let app = axum::Router::new().route(
             "/token",
             axum::routing::post(move || async move {
                 *attempts.lock().unwrap() += 1;
-                r#"{"access_token":"good","expires_in":3600}"#
+                format!(r#"{{"access_token":"{token}","expires_in":3600}}"#)
             }),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1115,35 +1138,84 @@ pub mod tests {
         format!("http://{addr}/token")
     }
 
+    /// Settings using a plan sign-in whose saved token is refused, and whose
+    /// refresh issues `refreshed`.
+    async fn plan_settings(
+        url: String,
+        refreshes: Arc<Mutex<usize>>,
+        refreshed: &'static str,
+        dir: &std::path::Path,
+    ) -> Settings {
+        let endpoint = token_server(refreshes, refreshed).await;
+        let mut s = settings(url);
+        s.auth = Auth::Login(crate::plan_login::PlanLogin::saved_for_tests(
+            dir, "revoked", &endpoint,
+        ));
+        s
+    }
+
+    const INCORRECT_KEY: Option<&str> = Some(r#"{"error":"Incorrect API key provided"}"#);
+
     #[tokio::test]
     async fn refused_login_is_refreshed_and_retried_once() {
-        let (url, handshakes) = guarded_server().await;
+        for (status, body) in [
+            (axum::http::StatusCode::UNAUTHORIZED, None),
+            (axum::http::StatusCode::BAD_REQUEST, INCORRECT_KEY),
+        ] {
+            let (url, handshakes) = guarded_server(status, body).await;
+            let refreshes = Arc::new(Mutex::new(0));
+            let dir = tempfile::tempdir().unwrap();
+            let s = plan_settings(url, refreshes.clone(), "good", dir.path()).await;
+            s.connect().await.unwrap().close().await;
+            assert_eq!(*handshakes.lock().unwrap(), 2, "{status}");
+            assert_eq!(*refreshes.lock().unwrap(), 1, "{status}");
+        }
+    }
+
+    #[tokio::test]
+    async fn login_refused_after_a_refresh_stops_with_the_sign_in_fix() {
+        let (url, handshakes) =
+            guarded_server(axum::http::StatusCode::BAD_REQUEST, INCORRECT_KEY).await;
         let refreshes = Arc::new(Mutex::new(0));
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("auth.json");
-        let store = json!({"account": {
-            "key": "revoked",
-            "refresh_token": "refresh",
-            "oidc_client_id": "client",
-            "expires_at": "2999-01-01T00:00:00Z",
-        }});
-        std::fs::write(&path, store.to_string()).unwrap();
-        let mut s = settings(url);
-        s.auth = Auth::Login(crate::grok_login::GrokLogin::at(
-            path,
-            token_server(refreshes.clone()).await,
-        ));
-        s.connect().await.unwrap().close().await;
+        let s = plan_settings(url, refreshes.clone(), "still-refused", dir.path()).await;
+        let mut session = Session::new(s);
+        let err = session.connect().await.unwrap_err();
+        assert!(is_auth_error(&err), "{err}");
+        assert!(err.to_string().contains("walkietalk login"), "{err}");
         assert_eq!(*handshakes.lock().unwrap(), 2);
         assert_eq!(*refreshes.lock().unwrap(), 1);
     }
 
     #[tokio::test]
+    async fn plain_bad_request_is_not_a_refused_login() {
+        let (url, handshakes) = guarded_server(axum::http::StatusCode::BAD_REQUEST, None).await;
+        let refreshes = Arc::new(Mutex::new(0));
+        let dir = tempfile::tempdir().unwrap();
+        let s = plan_settings(url, refreshes.clone(), "good", dir.path()).await;
+        let err = s.connect().await.err().unwrap();
+        assert!(!is_auth_error(&err));
+        assert_eq!(err.to_string(), "realtime connection refused (HTTP 400)");
+        assert_eq!(*handshakes.lock().unwrap(), 1);
+        assert_eq!(*refreshes.lock().unwrap(), 0);
+    }
+
+    #[tokio::test]
     async fn refused_key_is_not_retried() {
-        let (url, handshakes) = guarded_server().await;
+        let (url, handshakes) = guarded_server(axum::http::StatusCode::UNAUTHORIZED, None).await;
         let err = settings(url).connect().await.err().unwrap();
         assert!(is_auth_error(&err));
         assert!(err.to_string().contains("billed API key"), "{err}");
+        assert_eq!(*handshakes.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn incorrect_key_400_with_an_api_key_keeps_its_message() {
+        let (url, handshakes) =
+            guarded_server(axum::http::StatusCode::BAD_REQUEST, INCORRECT_KEY).await;
+        let err = settings(url).connect().await.err().unwrap();
+        assert!(!is_auth_error(&err));
+        assert_eq!(err.to_string(), "realtime connection refused (HTTP 400)");
         assert_eq!(*handshakes.lock().unwrap(), 1);
     }
 

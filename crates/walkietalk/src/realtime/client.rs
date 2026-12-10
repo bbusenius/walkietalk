@@ -29,6 +29,15 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 #[error("{0}")]
 pub struct AuthError(pub String);
 
+/// The server answered the handshake with an HTTP error other than 401 or 403.
+#[derive(Debug, thiserror::Error)]
+#[error("realtime connection refused (HTTP {status})")]
+pub struct Refused {
+    pub status: u16,
+    /// The body was xAI's "Incorrect API key" refusal.
+    pub incorrect_key: bool,
+}
+
 /// The server reported an error for one command; the session stays open.
 #[derive(Debug, thiserror::Error)]
 #[error("realtime error: {0}")]
@@ -128,7 +137,14 @@ impl Client {
                         "realtime authentication failed (HTTP {status})"
                     )));
                 }
-                bail!("realtime connection refused (HTTP {status})");
+                let incorrect_key = response
+                    .body()
+                    .as_deref()
+                    .is_some_and(crate::xai::says_incorrect_key);
+                bail!(Refused {
+                    status,
+                    incorrect_key
+                });
             }
             Ok(Err(err)) => bail!("realtime connection failed: {}", describe(&err)),
             Ok(Ok(pair)) => pair,

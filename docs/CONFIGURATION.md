@@ -32,14 +32,17 @@ ANTHROPIC_API_KEY = "billed-anthropic-api-key"
 - `--credentials FILE` uses another file (it must exist); `--no-credentials`
   uses only the environment.
 
-Official CLI logins (Codex, Grok, Claude) stay in those CLIs' own stores. A key
-in this file never selects a backend or enables a fallback.
+Official CLI logins (Codex, Grok, Claude) stay in those CLIs' own stores. The
+Grok plan sign-in for the `grok` speech backends and `grok-realtime` is
+walkietalk's own, saved by `walkietalk login` in `xai-token.json` in the
+settings directory ([Grok](BACKENDS.md#grok)). A key in this file never selects
+a backend or enables a fallback.
 
 ## `[agent]`
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `backend` | `"stub"` | `stub`, `hermes`, `codex`, `grok`, `claude`, `claude-api`, `grok-realtime` (saved Grok login), or `grok-realtime-api` (billed key) |
+| `backend` | `"stub"` | `stub`, `hermes`, `codex`, `grok`, `claude`, `claude-api`, `grok-realtime` (Grok plan sign-in), or `grok-realtime-api` (billed key) |
 | `max_reply_chars` | `600` | Longer text replies are discarded (1 to 2000) |
 | `history_turns` | `8` | Completed request/reply pairs sent to the text agent as context (at least 1). Every request carries them, so more turns mean more memory but slower, costlier replies. The realtime voice keeps its whole conversation while connected. |
 | `timeout_seconds` | `60` | Deadline for one text reply, including login checks and web lookups (up to 300) |
@@ -257,7 +260,7 @@ phrase again. Omit the section to disable it.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `backend` | `"whisper"` | `whisper` (local), `grok` (saved Grok login), or `grok-api` (billed key) |
+| `backend` | `"whisper"` | `whisper` (local), `grok` (Grok plan sign-in), or `grok-api` (billed key) |
 | `model` | `"base"` | Whisper model: `tiny`, `base`, or `small` |
 | `timeout_seconds` | `30` | Transcription deadline, including any login refresh (up to 120) |
 | `max_response_bytes` | `1048576` | Cap on each remote response |
@@ -267,7 +270,7 @@ phrase again. Omit the section to disable it.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `backend` | `"piper"` | `piper`, `grok` (saved login), `grok-api` (billed key), or `hermes` |
+| `backend` | `"piper"` | `piper`, `grok` (Grok plan sign-in), `grok-api` (billed key), or `hermes` |
 | `timeout_seconds` | `30` | Synthesis deadline (up to 120) |
 | `peak_normalize` | `false` | Scale speech so its loudest peak reaches full scale (`gain` still applies) |
 
@@ -310,13 +313,14 @@ the command.
 | Command | What it does | Touches |
 | --- | --- | --- |
 | `init [--directory DIR]` | Create a private settings directory | Never overwrites |
+| `login [--no-browser \| --status]` | Sign in to the Grok plan in a browser; `--status` shows the saved sign-in | Network and a loopback callback; `--status` reads only the token file |
 | `config-check` | Validate the config and summarize the backends | No hardware, network, or logins |
 | `devices [--all]` | List sound cards and serial ports | Enumerates only |
 | `check` | Confirm devices exist, the serial port is accessible, and backends are ready | No streams, no keying, no requests |
 | `agent-check [TEXT]` | Ask the text agent one question | The agent only |
 | `tts-check TEXT --output FILE` | Synthesize speech to a new WAV | The voice only |
 | `morse-check [CALLSIGN] --output FILE` | Write the Morse station ID to a new WAV; the call sign defaults to `[radio.station_id] callsign` | No hardware |
-| `voice-agent-check (WAV \| --capture) --output FILE [--supervised [--transmit]]` | One realtime turn saved to a new WAV; `--supervised` runs the transmit logic (simulated unless `--transmit`) | The realtime API (saved login or billed key) |
+| `voice-agent-check (WAV \| --capture) --output FILE [--supervised [--transmit]]` | One realtime turn saved to a new WAV; `--supervised` runs the transmit logic (simulated unless `--transmit`) | The realtime API (plan sign-in or billed key) |
 | `models` | Download the Whisper model | Network, once |
 | `listen (WAV \| --capture) [--timeout N]` | Transcribe one utterance | Never transmits |
 | `talk (WAV \| --capture) [--transmit] [--once] [--timeout N] [--panel]` | The bridge | Transmits only with `--transmit` |
