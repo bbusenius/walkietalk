@@ -10,7 +10,8 @@ use crate::audio::device::{self, Direction};
 use crate::config::{AgentBackend, Config, SttBackend, TtsBackend};
 use crate::credentials::Credentials;
 use crate::gate::Gate;
-use crate::grok_login::GrokLogin;
+use crate::plan_login::PlanLogin;
+use crate::xai::Auth;
 use crate::{backends, exec, stt, ui};
 
 struct Report {
@@ -72,15 +73,16 @@ pub fn run(config: &Config, creds: &Credentials) -> anyhow::Result<()> {
     if config.agent.backend.is_realtime() {
         let rt = &config.agent.realtime;
         let auth = backends::realtime_auth(config, creds);
+        let ready = match &auth {
+            Auth::Login(login) => login.status(),
+            Auth::Key { .. } => auth.check().map(|()| auth.describe()),
+        };
         r.line(
             "voice agent",
-            auth.check().map(|()| {
+            ready.map(|detail| {
                 format!(
-                    "{} {} voice {}; {}",
-                    config.agent.backend,
-                    rt.model,
-                    rt.voice,
-                    auth.describe()
+                    "{} {} voice {}; {detail}",
+                    config.agent.backend, rt.model, rt.voice,
                 )
             }),
         );
@@ -94,9 +96,9 @@ pub fn run(config: &Config, creds: &Credentials) -> anyhow::Result<()> {
                         config.stt.model
                     )
                 }),
-            SttBackend::Grok => GrokLogin::locate()
-                .check()
-                .map(|_| "grok with the saved Grok login".into()),
+            SttBackend::Grok => PlanLogin::locate()
+                .status()
+                .map(|status| format!("grok; {status}")),
             SttBackend::GrokApi => creds
                 .token(&config.stt.api_key_env)
                 .map(|_| format!("grok-api; {} set", config.stt.api_key_env)),
@@ -108,7 +110,7 @@ pub fn run(config: &Config, creds: &Credentials) -> anyhow::Result<()> {
                 AgentBackend::Hermes => creds.token(&a.hermes.token_env).map(|_| ()),
                 AgentBackend::Codex => program(&a.codex.executable).map(|_| ()),
                 AgentBackend::Grok => {
-                    program(&a.grok.executable).and_then(|_| GrokLogin::locate().check())
+                    program(&a.grok.executable).and_then(|_| crate::agent::grok_cli::check_login())
                 }
                 AgentBackend::Claude => program(&a.claude.executable).map(|_| ()),
                 AgentBackend::ClaudeApi => creds.token(&a.claude_api.key_env).map(|_| ()),
@@ -122,18 +124,17 @@ pub fn run(config: &Config, creds: &Credentials) -> anyhow::Result<()> {
     }
     if !config.agent.backend.is_realtime() || config.messaging_enabled() {
         let t = &config.tts;
-        let voice_ready = backends::voice(config, creds).and_then(|voice| {
-            match t.backend {
-                TtsBackend::Piper => program(&t.piper.executable).and_then(|_| {
-                    let model = config.piper_model();
-                    anyhow::ensure!(model.is_file(), "Piper voice {} not found", model.display());
-                    Ok(())
-                }),
-                TtsBackend::Grok => GrokLogin::locate().check(),
-                TtsBackend::GrokApi => creds.token(&t.grok.key_env).map(|_| ()),
-                TtsBackend::Hermes => creds.token(&t.hermes.token_env).map(|_| ()),
-            }
-            .map(|()| voice.label())
+        let voice_ready = backends::voice(config, creds).and_then(|voice| match t.backend {
+            TtsBackend::Piper => program(&t.piper.executable).and_then(|_| {
+                let model = config.piper_model();
+                anyhow::ensure!(model.is_file(), "Piper voice {} not found", model.display());
+                Ok(voice.label())
+            }),
+            TtsBackend::Grok => PlanLogin::locate()
+                .status()
+                .map(|status| format!("{}; {status}", voice.label())),
+            TtsBackend::GrokApi => creds.token(&t.grok.key_env).map(|_| voice.label()),
+            TtsBackend::Hermes => creds.token(&t.hermes.token_env).map(|_| voice.label()),
         });
         r.line("voice", voice_ready);
     }

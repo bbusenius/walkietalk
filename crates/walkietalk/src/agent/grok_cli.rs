@@ -1,7 +1,7 @@
-//! The Grok Build CLI with its saved login.
+//! The Grok Build CLI with its own saved login.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::bail;
@@ -12,7 +12,6 @@ use super::cli::{self, Deadline};
 use super::{Request, TextAgent, WEB_SEARCH_TURNS};
 use crate::config::CliAgentConfig;
 use crate::exec::{self, Job};
-use crate::grok_login::GrokLogin;
 
 const ENV: &[&str] = &[
     "HOME",
@@ -42,6 +41,36 @@ impl GrokCli {
     pub fn new(config: CliAgentConfig, timeout: Duration) -> GrokCli {
         GrokCli { config, timeout }
     }
+}
+
+/// Where the Grok CLI keeps its own login.
+fn grok_home() -> PathBuf {
+    let home = std::env::var_os("GROK_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::paths::home().join(".grok"));
+    crate::paths::expand_home(&home)
+}
+
+/// Confirm the Grok CLI has a saved login. The CLI reads and refreshes it
+/// itself; walkietalk never uses its tokens.
+pub fn check_login() -> anyhow::Result<()> {
+    check_login_at(&grok_home().join("auth.json"))
+}
+
+fn check_login_at(path: &Path) -> anyhow::Result<()> {
+    let missing = || anyhow::anyhow!("no Grok CLI login; run `grok login` as this user");
+    let meta = std::fs::metadata(path).map_err(|_| missing())?;
+    anyhow::ensure!(
+        meta.len() <= 1024 * 1024,
+        "the Grok CLI login file is unexpectedly large"
+    );
+    let text = std::fs::read_to_string(path).map_err(|_| missing())?;
+    let store: Value = serde_json::from_str(&text)
+        .map_err(|_| anyhow::anyhow!("the Grok CLI login file is invalid; run `grok login`"))?;
+    if !store.as_object().is_some_and(|logins| !logins.is_empty()) {
+        return Err(missing());
+    }
+    Ok(())
 }
 
 /// Turn off every optional integration so only the model (and web search,
@@ -194,7 +223,7 @@ fn parse(stdout: &[u8], session: &str, web_search: bool) -> anyhow::Result<Strin
 impl TextAgent for GrokCli {
     fn label(&self) -> String {
         format!(
-            "grok ({}; reasoning {}; saved Grok login)",
+            "grok ({}; reasoning {}; Grok CLI login)",
             self.config.model, self.config.reasoning_effort
         )
     }
@@ -202,10 +231,8 @@ impl TextAgent for GrokCli {
     async fn reply(&self, request: Request<'_>) -> anyhow::Result<String> {
         let deadline = Deadline::new(self.timeout, "Grok");
         let program = cli::locate(&self.config.executable, "agent.grok.executable")?;
-        GrokLogin::locate().check()?;
-        let grok_home = std::env::var_os("GROK_HOME")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| crate::paths::home().join(".grok"));
+        check_login()?;
+        let grok_home = grok_home();
         let dir = tempfile::Builder::new()
             .prefix("walkietalk-grok-")
             .tempdir()?;
@@ -339,5 +366,20 @@ mod tests {
         let mut key = ok;
         key["loginPolicy"]["apiKeyAuthDisabled"] = Value::Bool(false);
         assert!(check_profile(key.to_string().as_bytes()).is_err());
+    }
+
+    #[test]
+    fn cli_login_must_be_a_non_empty_json_object() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("auth.json");
+        let err = check_login_at(&path).unwrap_err().to_string();
+        assert!(err.contains("grok login"), "{err}");
+        for bad in ["not json", "{}", "[]"] {
+            std::fs::write(&path, bad).unwrap();
+            let err = check_login_at(&path).unwrap_err().to_string();
+            assert!(err.contains("grok login"), "{bad}: {err}");
+        }
+        std::fs::write(&path, r#"{"session":{}}"#).unwrap();
+        check_login_at(&path).unwrap();
     }
 }

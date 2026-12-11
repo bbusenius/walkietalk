@@ -11,11 +11,11 @@ another backend or from a subscription login to billed API access.
 | Local | `whisper` | `stub` | `piper` | None |
 | Hermes | | `hermes` | `hermes` (companion) | Local service bearer token |
 | Codex CLI | | `codex` | | Codex's saved ChatGPT login |
-| Grok account | `grok` | `grok` (Grok Build CLI) | `grok` | Grok's saved login |
+| Grok account | `grok` | `grok` (Grok Build CLI) | `grok` | Speech: `walkietalk login`; agent: the Grok CLI's login |
 | xAI API | `grok-api` | | `grok-api` | `XAI_API_KEY`, billed |
 | Claude CLI | | `claude` | | Claude Code's saved account login |
 | Anthropic API | | `claude-api` | | `ANTHROPIC_API_KEY`, billed |
-| Grok realtime | combined | `grok-realtime` | combined | Grok's saved login |
+| Grok realtime | combined | `grok-realtime` | combined | `walkietalk login` |
 | xAI realtime API | combined | `grok-realtime-api` | combined | `XAI_API_KEY`, billed |
 
 Check each piece on its own before running the radio:
@@ -102,41 +102,73 @@ hooks, and sub-agents disabled. Web search is live only when
 
 ## Grok
 
-Install the [Grok Build CLI](https://docs.x.ai/build/overview) and log in:
+Grok has two kinds of login: walkietalk's own sign-in to your Grok plan for
+speech, and the Grok Build CLI's login for the `grok` text agent.
+
+### Grok plan sign-in (speech)
+
+These backends use the Grok plan sign-in:
+
+- `[stt] backend = "grok"`: xAI speech-to-text. Wake phrases and sleep phrases
+  are sent as recognition hints; the shutdown code is not.
+- `[tts] backend = "grok"`: xAI text-to-speech with `[tts.grok]` voice,
+  language, and speed.
+- `[agent] backend = "grok-realtime"` ([Grok realtime](#grok-realtime)).
+
+Sign in once as the user who runs walkietalk:
+
+```bash
+walkietalk login
+```
+
+It opens your browser at auth.x.ai (with `--no-browser` it only prints the
+address), waits up to five minutes for the sign-in, and saves the result in
+`xai-token.json` in the settings directory (`~/.config/walkietalk/` by
+default), readable only by you. The sign-in returns to walkietalk on
+`http://127.0.0.1:56121/callback`, or on another free local port if that one
+is taken. `walkietalk login --status` and `walkietalk check` show whether a
+sign-in is saved and whether its access token is current, without network
+access or printing tokens.
+
+walkietalk reads the file before each request and refreshes the access token
+shortly before it expires. If xAI refuses the token (HTTP 401 or 403, or HTTP
+400 "Incorrect API key"), walkietalk refreshes it and retries once. If that
+fails too, or the refresh itself is refused, it stops and asks you to run
+`walkietalk login` again. Refreshes take a lock file beside the token, so
+several walkietalk processes can share one sign-in.
+
+The Grok CLI's own login (`~/.grok/auth.json`) is never used for speech.
+Upgrading from a version that used it? Run `walkietalk login` once. Access
+still depends on your plan.
+
+### Grok Build CLI (text agent)
+
+For `[agent] backend = "grok"`, install the
+[Grok Build CLI](https://docs.x.ai/build/overview) and log in with it:
 
 ```bash
 grok login
 ```
 
-The saved login (under `$GROK_HOME`, default `~/.grok`) is shared by three
-independent adapters:
-
-- `[agent] backend = "grok"`: the Grok Build CLI. Set `[agent.grok] model` to a
-  model in your catalog. Before each reply the bridge checks `grok inspect`:
-  API-key login must be disabled, and hooks, MCP servers, plugins, LSP servers,
-  and custom model providers must be inactive. The CLI runs with an empty home
-  directory (keeping `GROK_HOME` for the login), and only web search is
-  allowed, when enabled.
-- `[stt] backend = "grok"`: xAI speech-to-text. Wake phrases and sleep phrases
-  are sent as recognition hints; the shutdown code is not.
-- `[tts] backend = "grok"`: xAI text-to-speech with `[tts.grok]` voice,
-  language, and speed.
-
-The speech adapters reload the login before each request, refresh an expired
-token, and retry once after a rejected token. Access still depends on your
-account.
+The CLI keeps its login under `$GROK_HOME` (default `~/.grok`) and uses it
+itself; walkietalk only checks that one is saved. Set `[agent.grok] model` to
+a model in your catalog. Before each reply the bridge checks `grok inspect`:
+API-key login must be disabled, and hooks, MCP servers, plugins, LSP servers,
+and custom model providers must be inactive. The CLI runs with an empty home
+directory (keeping `GROK_HOME` for the login), and only web search is allowed,
+when enabled.
 
 ## xAI API (billed)
 
 `[stt] backend = "grok-api"` and `[tts] backend = "grok-api"` use an
-[xAI API](https://docs.x.ai) key instead of the Grok login:
+[xAI API](https://docs.x.ai) key instead of the Grok plan sign-in:
 
 ```toml
 XAI_API_KEY = "your billed API key"
 ```
 
-`[stt] api_key_env` and `[tts.grok] key_env` name the variable. A subscription
-login is never used for these, and these keys are never used for the login
+`[stt] api_key_env` and `[tts.grok] key_env` name the variable. The plan
+sign-in is never used for these, and these keys are never used for the plan
 backends.
 
 ## Claude CLI
@@ -188,9 +220,9 @@ Web search uses Anthropic's server-side tool when enabled.
 ## Grok realtime
 
 `[agent] backend = "grok-realtime"` streams captured audio to xAI's realtime
-voice and plays its spoken reply as it arrives. It uses the saved Grok login
-(`grok login`), like the `grok` speech backends; access depends on your
-account. `grok-realtime-api` is the same session on a billed key,
+voice and plays its spoken reply as it arrives. It uses the Grok plan sign-in
+(`walkietalk login`), like the `grok` speech backends; access depends on your
+plan. `grok-realtime-api` is the same session on a billed key,
 `XAI_API_KEY` (or `[agent.realtime] key_env`). Neither ever falls back to the
 other.
 

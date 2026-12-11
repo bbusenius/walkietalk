@@ -5,7 +5,7 @@ use anyhow::bail;
 use crate::agent::{self, TextAgent};
 use crate::config::{AgentBackend, Config, SttBackend, TtsBackend};
 use crate::credentials::Credentials;
-use crate::grok_login::GrokLogin;
+use crate::plan_login::PlanLogin;
 use crate::stt::{self, Transcriber};
 use crate::tts::{self, Shaping, Voice};
 use crate::xai::Auth;
@@ -47,7 +47,7 @@ pub fn realtime_auth(config: &Config, creds: &Credentials) -> Auth {
             env: config.agent.realtime.key_env.clone(),
             creds: creds.clone(),
         },
-        _ => Auth::Login(GrokLogin::locate()),
+        _ => Auth::Login(PlanLogin::locate()),
     }
 }
 
@@ -65,7 +65,7 @@ pub fn transcriber(config: &Config, creds: &Credentials) -> anyhow::Result<Box<d
             config.stt.model,
             config.stt.timeout(),
         )),
-        SttBackend::Grok => remote(Auth::Login(GrokLogin::locate())),
+        SttBackend::Grok => remote(Auth::Login(PlanLogin::locate())),
         SttBackend::GrokApi => remote(Auth::Key {
             env: config.stt.api_key_env.clone(),
             creds: creds.clone(),
@@ -112,7 +112,7 @@ pub fn voice(config: &Config, creds: &Credentials) -> anyhow::Result<Box<dyn Voi
             config.piper_model(),
             shaping,
         )),
-        TtsBackend::Grok => grok(Auth::Login(GrokLogin::locate())),
+        TtsBackend::Grok => grok(Auth::Login(PlanLogin::locate())),
         TtsBackend::GrokApi => grok(Auth::Key {
             env: config.tts.grok.key_env.clone(),
             creds: creds.clone(),

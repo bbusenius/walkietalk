@@ -245,7 +245,7 @@ impl SttConfig {
 pub enum SttBackend {
     /// Local whisper.cpp.
     Whisper,
-    /// xAI speech-to-text with the Grok CLI's saved login.
+    /// xAI speech-to-text with the Grok plan sign-in (`walkietalk login`).
     Grok,
     /// xAI speech-to-text with a billed API key.
     GrokApi,
@@ -453,7 +453,7 @@ pub enum AgentBackend {
     Grok,
     Claude,
     ClaudeApi,
-    /// Speech-to-speech with the saved Grok login.
+    /// Speech-to-speech with the Grok plan sign-in (`walkietalk login`).
     GrokRealtime,
     /// Speech-to-speech with a billed xAI key.
     GrokRealtimeApi,

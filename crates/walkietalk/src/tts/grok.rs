@@ -1,4 +1,4 @@
-//! xAI text-to-speech, with a saved Grok login or a billed API key.
+//! xAI text-to-speech, with the Grok plan sign-in or a billed API key.
 
 use std::time::Duration;
 
@@ -84,19 +84,20 @@ impl GrokTts {
     async fn run(&self, text: &str, fit: Fit) -> anyhow::Result<Clip> {
         let token = self.auth.token(&self.client).await?;
         let (mut status, mut kind, mut body) = self.post(text, &token).await?;
-        if status == StatusCode::UNAUTHORIZED
-            && let Some(token) = self.auth.retry_token(&self.client).await
+        if self
+            .auth
+            .refused(status.as_u16(), crate::xai::says_incorrect_key(&body))
+            && let Some(token) = self.auth.retry_token(&self.client, &token).await
         {
             (status, kind, body) = self.post(text, &token?).await?;
         }
         match status {
             s if s.is_success() => {}
-            s @ (StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) => {
-                bail!(
-                    "Grok voice refused access (HTTP {}); {}",
-                    s.as_u16(),
-                    self.auth.remedy()
-                )
+            s if self
+                .auth
+                .refused(s.as_u16(), crate::xai::says_incorrect_key(&body)) =>
+            {
+                return Err(self.auth.refusal("Grok voice", s.as_u16()));
             }
             s => bail!(
                 "Grok voice failed (HTTP {}); check tts.grok voice, language, and speed. Details withheld",

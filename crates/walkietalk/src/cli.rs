@@ -51,6 +51,15 @@ enum Command {
         #[arg(long, value_name = "DIR")]
         directory: Option<PathBuf>,
     },
+    /// Sign in to your Grok plan for the grok speech and grok-realtime backends
+    Login {
+        /// Show the saved sign-in without signing in (no network)
+        #[arg(long)]
+        status: bool,
+        /// Print the sign-in address instead of opening a browser
+        #[arg(long, conflicts_with = "status")]
+        no_browser: bool,
+    },
     /// Validate the settings without touching hardware, network, or logins
     ConfigCheck,
     /// Check that the configured devices and backends are ready (never transmits)
@@ -246,6 +255,16 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 dir.join(credentials::FILE_NAME).display()
             );
             ui::status!("Edit the device names and backends before using hardware.");
+            Ok(())
+        }
+        Command::Login { status, no_browser } => {
+            let login = crate::plan_login::PlanLogin::locate();
+            if status {
+                ui::status!("{}", login.status()?);
+                return Ok(());
+            }
+            login.sign_in(!no_browser).await?;
+            ui::status!("Signed in. Saved {} (private).", login.path().display());
             Ok(())
         }
         Command::ConfigCheck => {
