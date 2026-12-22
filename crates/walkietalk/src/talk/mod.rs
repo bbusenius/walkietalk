@@ -732,9 +732,8 @@ impl Talk {
         }
     }
 
-    /// Close the conversation. `local` carries an operator command to answer.
-    async fn enter_sleep(&mut self, why: &str, local: Option<&Command>) -> anyhow::Result<()> {
-        self.gate.sleep();
+    /// Cancel a pending shutdown and any operator delivery, saying so.
+    fn cancel_pending(&mut self, local: Option<&Command>) {
         if self.shutdown.armed(Instant::now()) {
             self.shutdown.cancel();
             log(local, "status", "Pending shutdown cancelled.");
@@ -746,6 +745,12 @@ impl Talk {
                 "Operator delivery paused; the rest of the message stays approved.",
             );
         }
+    }
+
+    /// Close the conversation. `local` carries an operator command to answer.
+    async fn enter_sleep(&mut self, why: &str, local: Option<&Command>) -> anyhow::Result<()> {
+        self.gate.sleep();
+        self.cancel_pending(local);
         self.discard_realtime(false).await;
         log(
             local,

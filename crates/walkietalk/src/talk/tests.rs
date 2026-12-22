@@ -672,6 +672,145 @@ async fn stale_operator_commands_are_refused() {
     assert!(crate::operator::lock(&shared).review.is_waiting(1));
 }
 
+const WAKE_REPLY: &str = "confirmation = \"Wake phrase received.\"\n";
+const SHUTDOWN: &str = "[shutdown]\nenabled = true\nphrase = \"bird\"\ncode = \"seven\"\narmed_reply = \"Armed.\"\nconfirmed_reply = \"Goodbye.\"\n";
+
+/// Run one operator command that needs no message, and return its log lines.
+async fn conversation_command(r: &mut Rig, action: Action) -> Vec<String> {
+    let (tx, shared) = r.operator.clone().unwrap();
+    let mut replies = command(&tx, &shared, action, false, None).await;
+    run_pending(&mut r.talk).await;
+    let (mut lines, mut finished) = (Vec::new(), false);
+    while let Ok(reply) = replies.try_recv() {
+        match reply {
+            Response::Line { message, .. } => lines.push(message),
+            Response::Done { ok, .. } => finished = ok,
+            Response::Snapshot { .. } => {}
+        }
+    }
+    assert!(finished, "{action:?} succeeds: {lines:?}");
+    lines
+}
+
+#[tokio::test]
+async fn operator_wake_activates_the_sleeping_agent_without_a_wake_phrase() {
+    let extra = format!("{WAKE_REPLY}[messaging]\noperator_mode = true\n{CONTACT}");
+    let mut r = rig(&extra, vec!["what time is it"], FakeOut::default());
+    let shared = r.operator.clone().unwrap().1;
+    conversation_command(&mut r, Action::Sleep).await;
+    assert_eq!(r.talk.gate.selected(), None);
+    assert!(
+        crate::operator::lock(&shared)
+            .conversation
+            .starts_with("asleep")
+    );
+    assert_eq!(
+        conversation_command(&mut r, Action::Wake).await,
+        ["Agent activated; listening for your request."]
+    );
+    assert_eq!(
+        r.voice.said.lock().unwrap().as_slice(),
+        ["Agent activated."]
+    );
+    let conversation = crate::operator::lock(&shared).conversation.clone();
+    assert!(
+        conversation.starts_with("charlotte; follow-up open"),
+        "{conversation}"
+    );
+    // The next request needs no wake phrase.
+    speak(&r.frames).await;
+    r.frames = mpsc::channel(1).0;
+    run(&mut r).await.unwrap();
+    let seen = r.agent.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].1, "what time is it");
+}
+
+#[tokio::test]
+async fn operator_wake_renews_the_window_of_an_active_agent() {
+    let extra = format!("[messaging]\noperator_mode = true\n{CONTACT}");
+    let mut r = rig(&extra, vec![], FakeOut::default());
+    conversation_command(&mut r, Action::Wake).await;
+    r.talk.gate.close();
+    assert_eq!(r.talk.gate.window_left(Instant::now()), None);
+    conversation_command(&mut r, Action::Wake).await;
+    assert!(r.talk.gate.window_left(Instant::now()).is_some());
+    assert!(
+        r.line.changes().is_empty(),
+        "an empty wake confirmation stays silent"
+    );
+}
+
+#[tokio::test]
+async fn operator_wake_in_wake_phrase_mode_still_asks_for_the_phrase() {
+    let extra = format!(
+        "[listening]\nmode = \"wake-phrase\"\n[messaging]\noperator_mode = true\n{CONTACT}"
+    );
+    let mut r = rig(&extra, vec!["what time is it"], FakeOut::default());
+    assert_eq!(
+        conversation_command(&mut r, Action::Wake).await,
+        ["Agent activated; start each request with \"charlotte\"."]
+    );
+    speak(&r.frames).await;
+    r.frames = mpsc::channel(1).0;
+    run(&mut r).await.unwrap();
+    assert!(r.agent.seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn operator_wake_leaves_a_contact_and_cancels_what_was_pending() {
+    let extra = format!("{SHUTDOWN}[messaging]\noperator_mode = true\n{CONTACT}");
+    let mut r = rig(&extra, vec![], FakeOut::default());
+    let shared = r.operator.clone().unwrap().1;
+    r.talk.gate.decide("grandma", Instant::now());
+    r.talk.gate.complete_turn(Instant::now());
+    r.talk.accept(Inbound {
+        service: Service::Signal,
+        id: "in1".into(),
+        content: Content::Text("Call me".into()),
+    });
+    conversation_command(&mut r, Action::Transmit).await;
+    let now = Instant::now();
+    r.talk.shutdown.decide("bird", now, now);
+    assert_eq!(
+        conversation_command(&mut r, Action::Wake).await,
+        [
+            "Pending shutdown cancelled.",
+            "Operator delivery paused; the rest of the message stays approved.",
+            "Agent activated; listening for your request.",
+        ]
+    );
+    assert_eq!(r.talk.gate.selected(), Some(Destination::Agent));
+    assert!(!r.talk.shutdown.armed(Instant::now()));
+    let snapshot = crate::operator::lock(&shared)
+        .review
+        .snapshot(String::new());
+    assert_eq!(snapshot.approved, 1, "the message stays approved");
+    assert_eq!(snapshot.delivering, None);
+}
+
+#[tokio::test]
+async fn a_spoken_wake_phrase_keeps_its_own_wording() {
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let sink = lines.clone();
+    ui::set_sink(move |_, message| sink.lock().unwrap().push(message.to_string()));
+    let mut r = rig(WAKE_REPLY, vec!["charlotte"], FakeOut::default());
+    speak(&r.frames).await;
+    r.frames = mpsc::channel(1).0;
+    run(&mut r).await.unwrap();
+    ui::clear_sink();
+    assert!(
+        lines
+            .lock()
+            .unwrap()
+            .contains(&"Wake heard; listening for your request.".to_string())
+    );
+    assert_eq!(
+        r.voice.said.lock().unwrap().as_slice(),
+        ["Wake phrase received."]
+    );
+}
+
 #[tokio::test]
 async fn playback_failures_are_survived_until_they_repeat() {
     let out = FakeOut {

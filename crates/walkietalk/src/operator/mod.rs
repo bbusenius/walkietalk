@@ -26,6 +26,14 @@ pub enum Action {
     Transmit,
     Deny,
     Sleep,
+    Wake,
+}
+
+impl Action {
+    /// Whether this acts on the conversation, so it needs no message.
+    pub fn is_conversation(self) -> bool {
+        matches!(self, Action::Sleep | Action::Wake)
+    }
 }
 
 /// What a client asks for.

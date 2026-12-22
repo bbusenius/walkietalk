@@ -110,6 +110,7 @@ pub fn hints(state: &State) -> &'static [(&'static str, &'static str)] {
             ("T", "Transmit"),
             ("D", "Deny"),
             ("S", "Sleep"),
+            ("W", "Wake"),
             ("Tab", "Review view"),
             ("Ctrl+C", "Stop"),
         ]
@@ -121,6 +122,7 @@ pub fn hints(state: &State) -> &'static [(&'static str, &'static str)] {
             ("T", "Transmit"),
             ("D", "Deny"),
             ("S", "Sleep"),
+            ("W", "Wake"),
             ("Tab", "Approved view"),
             ("Ctrl+C", "Stop"),
         ]
@@ -507,6 +509,19 @@ mod tests {
             "[R] Read",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    #[test]
+    fn both_screens_show_the_sleep_and_wake_keys_at_the_smallest_size() {
+        for approved_view in [false, true] {
+            let mut state = State::new();
+            state.approved_view = approved_view;
+            let term = render(&Snapshot::default(), &[], &mut state, (MIN_COLS, MIN_ROWS));
+            let text = screen(&term);
+            for expected in ["[S] Sleep", "[W] Wake", "[Ctrl+C] Stop"] {
+                assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+            }
         }
     }
 

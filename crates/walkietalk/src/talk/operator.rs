@@ -14,6 +14,9 @@ use crate::operator::server::Server;
 use crate::operator::{Action, Board, Command, Shared, lock};
 use crate::ui;
 
+/// Spoken when the operator activates the agent.
+const ACTIVATED: &str = "Agent activated.";
+
 pub(super) struct Operator {
     pub shared: Shared,
     pub commands: mpsc::Receiver<Command>,
@@ -192,6 +195,30 @@ impl Talk {
         result.map(|_| ())
     }
 
+    /// Open the agent's conversation for the operator, as its wake phrase
+    /// alone does on the radio.
+    async fn activate_agent(&mut self, command: &Command) -> anyhow::Result<()> {
+        self.cancel_pending(Some(command));
+        self.gate.select(Destination::Agent);
+        let next = match self.config.listening.mode {
+            ListeningMode::Conversation => "listening for your request".into(),
+            ListeningMode::WakePhrase => {
+                format!("start each request with {}", self.gate.wake_hint())
+            }
+        };
+        log(
+            Some(command),
+            "status",
+            &format!("Agent activated; {next}."),
+        );
+        // An empty wake confirmation keeps every activation silent.
+        if !self.config.wake.confirmation.is_empty() {
+            self.say(ACTIVATED, "Activation confirmation").await?;
+        }
+        self.gate.complete_turn(Instant::now());
+        self.refresh_operator()
+    }
+
     async fn run_command(&mut self, command: &Command) -> anyhow::Result<bool> {
         let say = |kind: &str, message: &str| log(Some(command), kind, message);
         if command.cancelled() {
@@ -201,6 +228,10 @@ impl Talk {
         if command.action == Action::Sleep {
             self.enter_sleep("Sleep requested by the operator", Some(command))
                 .await?;
+            return Ok(true);
+        }
+        if command.action == Action::Wake {
+            self.activate_agent(command).await?;
             return Ok(true);
         }
         let Some(shared) = self.operator().map(|op| op.shared.clone()) else {
@@ -217,7 +248,7 @@ impl Talk {
         let number = item.number;
         let key = (item.service, item.id.clone());
         match command.action {
-            Action::Status | Action::Sleep => Ok(true),
+            Action::Status | Action::Sleep | Action::Wake => Ok(true),
             Action::Deny => {
                 if let Some(m) = self.messaging.as_mut()
                     && item.direction == Direction::Incoming

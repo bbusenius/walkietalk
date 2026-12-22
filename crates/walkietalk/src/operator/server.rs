@@ -197,7 +197,7 @@ fn validate(request: &Request, snapshot: &super::review::Snapshot) -> Result<(),
     } else if request.text.is_some() {
         return Err("--text applies only to edit".into());
     }
-    if matches!(request.action, Action::Status | Action::Sleep) {
+    if request.action == Action::Status || request.action.is_conversation() {
         return Ok(());
     }
     let (item, revision) = if request.approved {
@@ -315,6 +315,21 @@ mod tests {
             .await
             .unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn sleep_and_wake_need_no_message() {
+        let (_dir, path, mut rx, _server) = serve(shared()).await;
+        for action in [Action::Sleep, Action::Wake] {
+            let stream = UnixStream::connect(&path).await.unwrap();
+            let request = exchange(stream, action, false, None, None, Duration::from_secs(5));
+            let answer = async {
+                let command = rx.recv().await.unwrap();
+                assert_eq!(command.action, action);
+                command.finish(true);
+            };
+            assert!(tokio::join!(request, answer).0.unwrap());
+        }
     }
 
     #[tokio::test]
