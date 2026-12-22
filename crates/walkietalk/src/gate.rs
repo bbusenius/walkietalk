@@ -224,7 +224,8 @@ impl Gate {
         }
     }
 
-    fn select(&mut self, to: Destination) {
+    /// Open a conversation, closing any other.
+    pub fn select(&mut self, to: Destination) {
         if self.selected != Some(to) {
             self.open_until = None;
         }

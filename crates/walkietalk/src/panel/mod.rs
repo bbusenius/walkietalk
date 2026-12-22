@@ -388,6 +388,7 @@ fn handle_key(
                 't' => Action::Transmit,
                 'd' => Action::Deny,
                 's' => Action::Sleep,
+                'w' => Action::Wake,
                 'e' => {
                     if state.approved_view {
                         state.status = (
@@ -438,13 +439,13 @@ fn submit(
     } else {
         (&snapshot.item, snapshot.revision)
     };
-    if action != Action::Sleep && item.is_none() {
+    if !action.is_conversation() && item.is_none() {
         state.status = (Kind::Warn, "No message is selected.".into());
         return;
     }
     let (command, replies, _) = Command::new(
         action,
-        state.approved_view && action != Action::Sleep,
+        state.approved_view && !action.is_conversation(),
         bound.unwrap_or(shown),
         text,
     );
@@ -558,6 +559,21 @@ mod tests {
         let mut state = State::new();
         assert!(press(&mut state, &shared, 't').is_none());
         assert_eq!(state.status, (Kind::Status, "Nothing is waiting.".into()));
+    }
+
+    #[test]
+    fn s_and_w_work_on_both_screens_without_a_message() {
+        let shared = shared();
+        for approved_view in [false, true] {
+            for (key, action) in [('s', Action::Sleep), ('w', Action::Wake)] {
+                let mut state = State::new();
+                state.approved_view = approved_view;
+                let command = press(&mut state, &shared, key).expect("a queued command");
+                assert_eq!(command.action, action);
+                assert!(!command.approved_view);
+                assert_eq!(state.approved_view, approved_view, "the screen stays");
+            }
+        }
     }
 
     /// A snapshot with `waiting` messages and, if `approved`, one to send.

@@ -5,8 +5,9 @@ optional WhatsApp and Signal messaging. Speak into a walkie-talkie using
 a configured wake phrase to ask your chosen AI agent a question or send a
 transcribed message to a contact. Hear agent answers and contact messages
 over the radio. Optional [operator mode](docs/MESSAGING.md#operator-mode)
-holds messages for local review and approval. Supported agents include Grok,
-Codex, Hermes, and Claude.
+holds messages for local review and approval, and lets you put the agent to
+sleep or wake it from the keyboard. Supported agents include Grok, Codex,
+Hermes, and Claude.
 
 Want a hand? [Relay](https://x.ai/bot/HVbym4T7Gof6G7C9CFS-V) is a Grok Bot
 companion for walkietalk. It can help you choose gear, get a GMRS license,

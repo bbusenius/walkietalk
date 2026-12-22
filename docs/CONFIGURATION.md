@@ -296,7 +296,7 @@ Bursts with less than a quarter second of speech are ignored as noise.
 | --- | --- | --- |
 | `wake_phrase` | required | The phrase that addresses the agent |
 | `aliases` | `[]` | Common mistranscriptions of it |
-| `confirmation` | `""` | Spoken when the phrase arrives alone; empty stays silent |
+| `confirmation` | `""` | Spoken when the phrase arrives alone; empty stays silent, also for an operator [Wake](MESSAGING.md#operator-mode) |
 | `sarneg_code` | `""` | Wakes the agent in [SARNEG mode](#sarneg-optional-coded-wakes) instead |
 
 Matching compares words, ignoring case and punctuation: "Charlotte, what

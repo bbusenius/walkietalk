@@ -95,6 +95,7 @@ walkietalk operator approve     # incoming: release for delivery; outgoing: send
 walkietalk operator transmit    # release one incoming message for delivery right away
 walkietalk operator deny        # drop it
 walkietalk operator sleep       # close the conversation without speaking the phrase
+walkietalk operator wake        # activate the agent without speaking its wake phrase
 walkietalk operator status --approved
 walkietalk operator transmit --approved
 ```
@@ -125,6 +126,15 @@ limits the wait. Only one operator-mode `talk` runs per config.
 - **Sleep** closes the conversation, cancels a pending shutdown and any operator
   delivery, keeps the queue and approvals, and speaks the sleep confirmation
   when transmitting.
+- **Wake** activates the agent, as saying its wake phrase alone does. In
+  `conversation` mode the follow-up window opens, so the next request needs no
+  wake phrase. In `wake-phrase` mode each request still needs it. The log says
+  "Agent activated" instead of "Wake heard". When transmitting, walkietalk
+  speaks "Agent activated." instead of the `[wake]` confirmation, or stays
+  silent if that confirmation is empty. If the agent is already awake, Wake
+  confirms again and restarts the follow-up window. If a contact is open, Wake
+  closes that conversation and switches to the agent. Like Sleep, it cancels a
+  pending shutdown and any operator delivery, and keeps the queue and approvals.
 
 A failed preparation or transmission returns the item to review; pieces
 already transmitted are not repeated, unless the item is then edited (the
@@ -149,7 +159,7 @@ what you can do next ("Ready for review", "Read the voice transcript before
 approving"), the latest result, and the keys that work right now:
 
 ```
-[R] Read  [E] Edit  [A] Approve  [T] Transmit  [D] Deny  [S] Sleep  [Tab] Approved view  [Ctrl+C] Stop
+[R] Read  [E] Edit  [A] Approve  [T] Transmit  [D] Deny  [S] Sleep  [W] Wake  [Tab] Approved view  [Ctrl+C] Stop
 ```
 
 **Tab** switches between the review and approved views;
@@ -157,7 +167,8 @@ approving"), the latest result, and the keys that work right now:
 review, **T** transmits the approved message without leaving the review view.
 A new message that arrives on an empty approved view switches the panel back
 to review; if an approved message is still showing, the waiting count turns
-yellow instead. While an action runs, the keys pause and the panel says so.
+yellow instead. **S** and **W** work in both views, with or without a message.
+While an action runs, the keys pause and the panel says so.
 The editor uses the terminal's own cursor and wraps long text; it accepts
 typing, **Left/Right**, **Home/End**, **Ctrl+A/E**, **Backspace/Delete**,
 **Ctrl+U** (clear), **Enter** (save), and **Esc** (cancel), and warns at once if

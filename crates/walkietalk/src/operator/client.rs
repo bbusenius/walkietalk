@@ -81,7 +81,7 @@ fn summary(snapshot: &Snapshot, action: Action, approved: bool) {
     if !snapshot.conversation.is_empty() {
         ui::status!("Conversation: {}", snapshot.conversation);
     }
-    if action == Action::Sleep {
+    if action.is_conversation() {
         return;
     }
     let item = if approved {
@@ -142,7 +142,7 @@ pub async fn exchange(
         } else {
             snapshot.revision
         };
-        let revision = (action != Action::Sleep).then_some(bound.unwrap_or(shown));
+        let revision = (!action.is_conversation()).then_some(bound.unwrap_or(shown));
         let request = Request {
             action,
             approved,
